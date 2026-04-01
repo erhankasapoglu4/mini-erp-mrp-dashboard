@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Mini ERP & MRP Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="/static/css/style.css"/>
+</head>
+<body>
+
+<header>
+  <div class="header-inner">
+    <div>
+      <h1>Mini ERP & MRP Dashboard</h1>
+      <p class="subtitle">Stok · MRP · Sipariş · KPI — Flask + pandas demo</p>
+    </div>
+    <span class="live-badge">Simülasyon</span>
+  </div>
+</header>
+
+<main>
+  <!-- Metric Cards -->
+  <div class="metrics" id="metrics">
+    <div class="metric-card"><div class="m-label">Aktif Malzeme</div><div class="m-val" id="m-aktif">—</div></div>
+    <div class="metric-card"><div class="m-label">Kritik Stok</div><div class="m-val danger" id="m-kritik">—</div></div>
+    <div class="metric-card"><div class="m-label">Sipariş Doluluk</div><div class="m-val ok" id="m-doluluk">—</div></div>
+    <div class="metric-card"><div class="m-label">Stok Devir Hızı</div><div class="m-val" id="m-devir">—</div></div>
+  </div>
+
+  <!-- Tabs -->
+  <div class="tabs">
+    <button class="tab active" data-tab="stok">Stok Yönetimi</button>
+    <button class="tab" data-tab="mrp">MRP Hesaplama</button>
+    <button class="tab" data-tab="siparisler">Siparişler</button>
+    <button class="tab" data-tab="raporlar">Raporlar</button>
+  </div>
+
+  <!-- STOK -->
+  <div class="panel active" id="tab-stok">
+    <div class="grid2">
+      <div class="card">
+        <h2>Stok Seviyeleri</h2>
+        <div class="filter-row">
+          <button class="fbtn active" data-f="all">Tümü</button>
+          <button class="fbtn" data-f="kritik">Kritik</button>
+          <button class="fbtn" data-f="normal">Normal</button>
+        </div>
+        <table id="stok-table">
+          <thead><tr><th>Malzeme</th><th>Mevcut</th><th>Min</th><th>Doluluk</th><th>Durum</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h2>Stok Dağılımı (%)</h2>
+        <div class="chart-wrap"><canvas id="stokChart"></canvas></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MRP -->
+  <div class="panel" id="tab-mrp">
+    <div class="grid2">
+      <div class="card">
+        <h2>MRP Hesaplama</h2>
+        <div class="filter-row" id="urun-tabs">
+          <button class="fbtn active" data-urun="A">Montaj A</button>
+          <button class="fbtn" data-urun="B">Montaj B</button>
+          <button class="fbtn" data-urun="C">Montaj C</button>
+        </div>
+        <div id="mrp-steps"></div>
+      </div>
+      <div class="card">
+        <h2>Haftalık Gereksinim</h2>
+        <div class="chart-wrap"><canvas id="mrpChart"></canvas></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SİPARİŞLER -->
+  <div class="panel" id="tab-siparisler">
+    <div class="grid2">
+      <div class="card">
+        <h2>Açık Siparişler</h2>
+        <div id="orders-list"></div>
+      </div>
+      <div class="card">
+        <h2>Sipariş Dağılımı</h2>
+        <div class="chart-wrap"><canvas id="sipChart"></canvas></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RAPORLAR -->
+  <div class="panel" id="tab-raporlar">
+    <div class="grid2">
+      <div class="card">
+        <h2>Aylık Stok Hareketi</h2>
+        <div class="chart-wrap"><canvas id="hareketChart"></canvas></div>
+      </div>
+      <div class="card">
+        <h2>Özet KPI</h2>
+        <div id="kpi-list"></div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script src="/static/js/dashboard.js"></script>
+</body>
+</html>
