@@ -6,8 +6,8 @@ app = Flask(__name__)
 app.secret_key = "samm-erp-demo-secret-2024"
 
 USERS = {
-    "erhan": {"password": "erp2024", "role": "admin", "ad": "Erhan Kasapoğlu"},
-    "demo":  {"password": "demo123", "role": "viewer", "ad": "Demo Kullanıcı"},
+    "erhan": {"password": "erhan", "role": "admin", "ad": "Erhan Kasapoğlu"},
+    "demo":  {"password": "demo", "role": "viewer", "ad": "Demo Kullanıcı"},
 }
 
 STOK_DATA = [
