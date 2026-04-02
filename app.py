@@ -1,6 +1,5 @@
 from flask import Flask, jsonify, render_template, request, session, redirect, url_for
 from functools import wraps
-import pandas as pd
 from datetime import datetime, timedelta
 
 app = Flask(__name__)
@@ -39,121 +38,108 @@ MRP_URUNLER = {
           "bom": [{"malzeme":"Yağ Filtresi","miktar":1},{"malzeme":"Motor Gövdesi","miktar":2},{"malzeme":"Kablo Demeti","miktar":1}]},
 }
 
+def _stok_with_meta(s):
+    pct = round(s["mevcut"] / s["max_kapasite"] * 100, 1)
+    if s["mevcut"] < s["min_seviye"]: durum = "kritik"
+    elif pct < 30: durum = "dusuk"
+    else: durum = "normal"
+    return {**s, "doluluk_pct": pct, "durum": durum}
+
+def _log(malzeme, tip, miktar, aciklama=""):
+    HAREKET_LOG.append({"tarih": datetime.now().strftime("%d.%m.%Y %H:%M"),
+        "malzeme": malzeme, "tip": tip, "miktar": miktar,
+        "aciklama": aciklama, "kullanici": session.get("user","sistem")})
+
 def login_required(f):
     @wraps(f)
-    def decorated(*args, **kwargs):
-        if "user" not in session:
-            return redirect(url_for("login"))
-        return f(*args, **kwargs)
-    return decorated
+    def dec(*a,**kw):
+        if "user" not in session: return redirect(url_for("login"))
+        return f(*a,**kw)
+    return dec
 
 def admin_required(f):
     @wraps(f)
-    def decorated(*args, **kwargs):
-        if "user" not in session:
-            return jsonify({"error": "Giriş gerekli"}), 401
-        if USERS[session["user"]]["role"] != "admin":
-            return jsonify({"error": "Bu işlem için yetkiniz yok"}), 403
-        return f(*args, **kwargs)
-    return decorated
+    def dec(*a,**kw):
+        if "user" not in session: return jsonify({"error":"Giriş gerekli"}),401
+        if USERS[session["user"]]["role"] != "admin": return jsonify({"error":"Yetki yok"}),403
+        return f(*a,**kw)
+    return dec
 
-def _log(malzeme, tip, miktar, aciklama=""):
-    HAREKET_LOG.append({
-        "tarih": datetime.now().strftime("%d.%m.%Y %H:%M"),
-        "malzeme": malzeme, "tip": tip, "miktar": miktar,
-        "aciklama": aciklama, "kullanici": session.get("user", "sistem")
-    })
-
-# ── Auth ──
 @app.route("/login", methods=["GET","POST"])
 def login():
     error = None
     if request.method == "POST":
-        u = request.form.get("username","").strip()
-        p = request.form.get("password","").strip()
+        u,p = request.form.get("username","").strip(), request.form.get("password","").strip()
         if u in USERS and USERS[u]["password"] == p:
-            session["user"] = u
-            return redirect(url_for("index"))
+            session["user"] = u; return redirect(url_for("index"))
         error = "Kullanıcı adı veya şifre hatalı."
     return render_template("login.html", error=error)
 
 @app.route("/logout")
 def logout():
-    session.clear()
-    return redirect(url_for("login"))
+    session.clear(); return redirect(url_for("login"))
 
 @app.route("/")
 @login_required
 def index():
     return render_template("index.html", user=USERS[session["user"]])
 
-# ── Stok CRUD ──
 @app.route("/api/stok", methods=["GET"])
 @login_required
 def api_stok():
-    df = pd.DataFrame(STOK_DATA)
-    df["doluluk_pct"] = (df["mevcut"] / df["max_kapasite"] * 100).round(1)
-    df["durum"] = df.apply(lambda r: "kritik" if r["mevcut"] < r["min_seviye"]
-                           else ("dusuk" if r["mevcut"]/r["max_kapasite"] < 0.3 else "normal"), axis=1)
-    return jsonify(df.to_dict(orient="records"))
+    return jsonify([_stok_with_meta(s) for s in STOK_DATA])
 
 @app.route("/api/stok", methods=["POST"])
 @admin_required
 def api_stok_ekle():
     d = request.json
-    new_id = max(s["id"] for s in STOK_DATA) + 1
-    item = {"id": new_id, "name": d["name"], "birim": d["birim"],
-            "mevcut": int(d["mevcut"]), "min_seviye": int(d["min_seviye"]), "max_kapasite": int(d["max_kapasite"])}
-    STOK_DATA.append(item)
-    _log(item["name"], "giris", int(d["mevcut"]), "Yeni malzeme eklendi")
-    return jsonify({"success": True, "item": item})
+    nid = max(s["id"] for s in STOK_DATA) + 1
+    item = {"id":nid,"name":d["name"],"birim":d["birim"],"mevcut":int(d["mevcut"]),"min_seviye":int(d["min_seviye"]),"max_kapasite":int(d["max_kapasite"])}
+    STOK_DATA.append(item); _log(item["name"],"giris",item["mevcut"],"Yeni malzeme")
+    return jsonify({"success":True,"item":item})
 
-@app.route("/api/stok/<int:item_id>", methods=["PUT"])
+@app.route("/api/stok/<int:iid>", methods=["PUT"])
 @admin_required
-def api_stok_guncelle(item_id):
+def api_stok_guncelle(iid):
     d = request.json
     for s in STOK_DATA:
-        if s["id"] == item_id:
-            eski = s["mevcut"]
-            for k in ["name","birim","mevcut","min_seviye","max_kapasite"]:
-                if k in d:
-                    s[k] = int(d[k]) if k in ["mevcut","min_seviye","max_kapasite"] else d[k]
-            fark = s["mevcut"] - eski
-            if fark != 0:
-                _log(s["name"], "giris" if fark > 0 else "cikis", abs(fark), d.get("aciklama","Manuel güncelleme"))
-            return jsonify({"success": True, "item": s})
-    return jsonify({"error": "Bulunamadı"}), 404
+        if s["id"]==iid:
+            eski=s["mevcut"]
+            for k in ["name","birim"]:
+                if k in d: s[k]=d[k]
+            for k in ["mevcut","min_seviye","max_kapasite"]:
+                if k in d: s[k]=int(d[k])
+            fark=s["mevcut"]-eski
+            if fark: _log(s["name"],"giris" if fark>0 else "cikis",abs(fark),d.get("aciklama","Manuel"))
+            return jsonify({"success":True,"item":s})
+    return jsonify({"error":"Bulunamadı"}),404
 
-@app.route("/api/stok/<int:item_id>", methods=["DELETE"])
+@app.route("/api/stok/<int:iid>", methods=["DELETE"])
 @admin_required
-def api_stok_sil(item_id):
-    global STOK_DATA
-    STOK_DATA = [s for s in STOK_DATA if s["id"] != item_id]
-    return jsonify({"success": True})
+def api_stok_sil(iid):
+    global STOK_DATA; STOK_DATA=[s for s in STOK_DATA if s["id"]!=iid]
+    return jsonify({"success":True})
 
 @app.route("/api/stok/hareket", methods=["POST"])
 @admin_required
 def api_stok_hareket():
-    d = request.json
+    d=request.json
     for s in STOK_DATA:
-        if s["id"] == int(d["id"]):
-            miktar = int(d["miktar"])
-            if d["tip"] == "giris":
-                s["mevcut"] += miktar
+        if s["id"]==int(d["id"]):
+            m=int(d["miktar"])
+            if d["tip"]=="giris": s["mevcut"]+=m
             else:
-                if s["mevcut"] < miktar:
-                    return jsonify({"error": "Yetersiz stok"}), 400
-                s["mevcut"] -= miktar
-            _log(s["name"], d["tip"], miktar, d.get("aciklama",""))
-            return jsonify({"success": True, "yeni_miktar": s["mevcut"]})
-    return jsonify({"error": "Bulunamadı"}), 404
+                if s["mevcut"]<m: return jsonify({"error":"Yetersiz stok"}),400
+                s["mevcut"]-=m
+            _log(s["name"],d["tip"],m,d.get("aciklama",""))
+            return jsonify({"success":True,"yeni_miktar":s["mevcut"]})
+    return jsonify({"error":"Bulunamadı"}),404
 
 @app.route("/api/stok/log")
 @login_required
 def api_log():
     return jsonify(list(reversed(HAREKET_LOG[-50:])))
 
-# ── Sipariş CRUD ──
 @app.route("/api/siparisler", methods=["GET"])
 @login_required
 def api_siparisler():
@@ -162,61 +148,52 @@ def api_siparisler():
 @app.route("/api/siparisler", methods=["POST"])
 @admin_required
 def api_siparis_ekle():
-    d = request.json
-    nums = [int(o["id"].split("-")[-1]) for o in ORDERS_DATA]
-    new_id = f"SİP-2024-{str(max(nums)+1).zfill(4)}"
-    item = {"id": new_id, "tip": d["tip"], "malzeme": d["malzeme"],
-            "miktar": int(d["miktar"]), "birim": d["birim"], "termin": d["termin"], "durum": "zamaninda"}
-    ORDERS_DATA.append(item)
-    return jsonify({"success": True, "item": item})
+    d=request.json
+    nums=[int(o["id"].split("-")[-1]) for o in ORDERS_DATA]
+    item={"id":f"SİP-2024-{str(max(nums)+1).zfill(4)}","tip":d["tip"],"malzeme":d["malzeme"],
+          "miktar":int(d["miktar"]),"birim":d["birim"],"termin":d["termin"],"durum":"zamaninda"}
+    ORDERS_DATA.append(item); return jsonify({"success":True,"item":item})
 
-@app.route("/api/siparisler/<path:sip_id>", methods=["PUT"])
+@app.route("/api/siparisler/<path:sid>", methods=["PUT"])
 @admin_required
-def api_siparis_guncelle(sip_id):
-    d = request.json
+def api_siparis_guncelle(sid):
+    d=request.json
     for o in ORDERS_DATA:
-        if o["id"] == sip_id:
-            for k in ["tip","malzeme","miktar","birim","termin","durum"]:
-                if k in d: o[k] = int(d[k]) if k == "miktar" else d[k]
-            return jsonify({"success": True, "item": o})
-    return jsonify({"error": "Bulunamadı"}), 404
+        if o["id"]==sid:
+            for k in ["tip","malzeme","birim","termin","durum"]: 
+                if k in d: o[k]=d[k]
+            if "miktar" in d: o["miktar"]=int(d["miktar"])
+            return jsonify({"success":True,"item":o})
+    return jsonify({"error":"Bulunamadı"}),404
 
-@app.route("/api/siparisler/<path:sip_id>", methods=["DELETE"])
+@app.route("/api/siparisler/<path:sid>", methods=["DELETE"])
 @admin_required
-def api_siparis_sil(sip_id):
-    global ORDERS_DATA
-    ORDERS_DATA = [o for o in ORDERS_DATA if o["id"] != sip_id]
-    return jsonify({"success": True})
+def api_siparis_sil(sid):
+    global ORDERS_DATA; ORDERS_DATA=[o for o in ORDERS_DATA if o["id"]!=sid]
+    return jsonify({"success":True})
 
-# ── MRP ──
-@app.route("/api/mrp/<urun_kodu>")
+@app.route("/api/mrp/<kod>")
 @login_required
-def api_mrp(urun_kodu):
-    urun = MRP_URUNLER.get(urun_kodu.upper())
-    if not urun: return jsonify({"error": "Bulunamadı"}), 404
-    brut = urun["talep"]
-    kullan = max(0, urun["eldeki"] - urun["guvenlik_stogu"])
-    net = max(0, brut - kullan)
-    return jsonify({
-        "urun": urun["ad"], "brut_gereksinim": brut, "eldeki_stok": urun["eldeki"],
-        "guvenlik_stogu": urun["guvenlik_stogu"], "kullanilabilir": kullan, "net_gereksinim": net,
-        "siparis_verme_tarihi": (datetime.now()-timedelta(days=urun["temin_suresi_gun"])).strftime("%d.%m.%Y"),
-        "temin_suresi_gun": urun["temin_suresi_gun"],
-        "bom_patlatma": [{"malzeme":b["malzeme"],"gereksinim":net*b["miktar"]} for b in urun["bom"]],
-        "haftalik_talep": [{"hafta":f"Haf {i+1}","brut":int(brut*r),"net":max(0,int(brut*r)-kullan)}
-                           for i,r in enumerate([1.0,0.85,1.1,0.95])]
-    })
+def api_mrp(kod):
+    u=MRP_URUNLER.get(kod.upper())
+    if not u: return jsonify({"error":"Bulunamadı"}),404
+    brut=u["talep"]; kullan=max(0,u["eldeki"]-u["guvenlik_stogu"]); net=max(0,brut-kullan)
+    return jsonify({"urun":u["ad"],"brut_gereksinim":brut,"eldeki_stok":u["eldeki"],
+        "guvenlik_stogu":u["guvenlik_stogu"],"kullanilabilir":kullan,"net_gereksinim":net,
+        "siparis_verme_tarihi":(datetime.now()-timedelta(days=u["temin_suresi_gun"])).strftime("%d.%m.%Y"),
+        "temin_suresi_gun":u["temin_suresi_gun"],
+        "bom_patlatma":[{"malzeme":b["malzeme"],"gereksinim":net*b["miktar"]} for b in u["bom"]],
+        "haftalik_talep":[{"hafta":f"Haf {i+1}","brut":int(brut*r),"net":max(0,int(brut*r)-kullan)}
+                          for i,r in enumerate([1.0,0.85,1.1,0.95])]})
 
 @app.route("/api/kpi")
 @login_required
 def api_kpi():
-    return jsonify({
-        "stok_devir_hizi": 4.2, "siparis_doluluk_pct": 94, "ort_temin_suresi_gun": 7.3,
-        "kritik_stok_sayisi": sum(1 for s in STOK_DATA if s["mevcut"] < s["min_seviye"]),
-        "aktif_malzeme_sayisi": len(STOK_DATA),
-        "aylik_hareket": {"aylar":["Kas","Ara","Oca","Şub","Mar","Nis"],
-                          "giris":[420,380,510,470,550,490],"cikis":[350,410,460,420,500,450]}
-    })
+    return jsonify({"stok_devir_hizi":4.2,"siparis_doluluk_pct":94,"ort_temin_suresi_gun":7.3,
+        "kritik_stok_sayisi":sum(1 for s in STOK_DATA if s["mevcut"]<s["min_seviye"]),
+        "aktif_malzeme_sayisi":len(STOK_DATA),
+        "aylik_hareket":{"aylar":["Kas","Ara","Oca","Şub","Mar","Nis"],
+                         "giris":[420,380,510,470,550,490],"cikis":[350,410,460,420,500,450]}})
 
 if __name__ == "__main__":
     app.run(debug=True)
